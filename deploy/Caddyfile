@@ -1,0 +1,46 @@
+{
+	email {$ACME_EMAIL}
+}
+
+(securite) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "geolocation=(), microphone=()"
+		-Server
+	}
+	encode zstd gzip
+}
+
+# API (et photos des produits sous /api/medias)
+{$API_DOMAIN} {
+	import securite
+	request_body {
+		max_size 10MB
+	}
+	reverse_proxy api:3270
+}
+
+# Appli métier GalsenEAT Pro (build Flutter web)
+{$PRO_DOMAIN} {
+	import securite
+	root * /srv/pro
+	# sqlite3.wasm doit partir avec le bon type, sinon le moteur hors ligne ne démarre pas
+	@wasm path *.wasm
+	header @wasm Content-Type application/wasm
+	@shell path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /version.json
+	header @shell Cache-Control "no-cache"
+	try_files {path} /index.html
+	file_server
+}
+
+# Boutique client GalsenEAT Market (build Flutter web)
+{$MARKET_DOMAIN} {
+	import securite
+	root * /srv/market
+	@shell path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /version.json
+	header @shell Cache-Control "no-cache"
+	try_files {path} /index.html
+	file_server
+}

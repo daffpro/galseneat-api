@@ -1,0 +1,697 @@
+// GalsenEAT — schéma de développement (SQLite). La production (PostgreSQL) est dérivée par
+// scripts/schema-postgres.mjs : ne pas éditer prisma/postgres/schema.prisma à la main.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Une boutique (ou un atelier, ou un revendeur). Tout est cloisonné par boutique.
+model Shop {
+  id                  String    @id @default(uuid())
+  /// Code court à donner aux employés pour se connecter (ex. SOKH-4821).
+  code                String    @unique
+  /// Adresse publique de la vitrine sur la place de marché.
+  slug                String    @unique
+  name                String
+  profile             String    @default("boutique") // artisan | boutique | revendeur
+  phone               String?
+  address             String?
+  city                String?
+  description         String?
+  logoUrl             String?
+  coverUrl            String?
+  marketEnabled       Boolean   @default(false)
+  delivery            Boolean   @default(true)
+  pickup              Boolean   @default(true)
+  /// Compteur de révisions de synchronisation de la boutique.
+  rev                 Int       @default(0)
+  active              Boolean   @default(true)
+  /// Fin de l'abonnement « sauvegarde en ligne » (badge Pro tant que la date n'est pas passée).
+  subscriptionUntil   DateTime?
+  /// Fin du mois d'essai gratuit, offert une seule fois ; tant que subscriptionUntil ne la dépasse pas, la boutique est « en essai » (sans badge Pro).
+  trialUntil          DateTime?
+  /// Boutique contrôlée par la plateforme (badge Vérifié) ; jamais modifiable par la boutique.
+  verifiedAt          DateTime?
+  verificationAskedAt DateTime?
+  /// Vitrine retirée de la place de marché par la plateforme (commissions impayées, abus).
+  marketSuspended     Boolean   @default(false)
+  /// Membres d'équipe actifs compris dans l'abonnement, sans compter le propriétaire (pack agrandi par la plateforme).
+  teamLimit           Int       @default(5)
+  /// Pack payé : 1 (données en ligne et Market), 2 (+ équipe et livreurs), 3 (+ badge Vérifié) ; 0 = aucun.
+  /// Vaut tant que subscriptionUntil n'est pas passée ; le mois d'essai donne le Pack 2.
+  plan                Int       @default(0)
+  /// Vitrine gardée sans pack jusqu'à cette date (boutiques qui vendaient déjà avant les packs).
+  marketGraceUntil    DateTime?
+  /// Vitrine en pause faute de pack : elle revient d'elle-même au paiement.
+  marketPaused        Boolean   @default(false)
+  /// Tarifs propres à cette boutique, fixés par l'administration (vide = tarif général).
+  commissionRate      Int?
+  monthlyPrice        Int?
+  /// Mise en avant sur la place de marché.
+  featured            Boolean   @default(false)
+  /// Horaires de service par jour de semaine (JSON, 0 = dimanche), clients reçus en même temps, jours fermés (JSON).
+  hours               String?
+  /// Cuisine : délai moyen de préparation (minutes), frais de livraison fixes, quartiers livrés (JSON), minimum de commande.
+  prepMinutes         Int       @default(30)
+  deliveryFee         Int       @default(0)
+  deliveryZones       String    @default("[]")
+  minOrder            Int       @default(0)
+  /// Pause du jour : plus de commandes jusqu'à cette date (rupture, imprévu).
+  pausedUntil         DateTime?
+  capacity            Int       @default(1)
+  closedDays          String    @default("[]")
+  ratingSum           Int       @default(0)
+  ratingCount         Int       @default(0)
+  /// Compte supprimé par son propriétaire : il ne reste que les montants, sans nom ni numéro.
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  disputes    Dispute[]
+  payments    Payment[]
+  couriers    CourierLink[]
+  deliveries  Delivery[]
+  commissions Commission[]
+  employees   Employee[]
+  devices     Device[]
+  records     SyncRecord[]
+  logs        ActivityLog[]
+  media       Media[]
+  products    MarketProduct[]
+  orders      MarketOrder[]
+  posts       Post[]
+  reviews     Review[]
+  bookings    Booking[]
+  followers   Follow[]
+  sponsors    Sponsorship[]
+}
+
+/// Personne qui travaille dans la boutique.
+model Employee {
+  id           String    @id @default(uuid())
+  shopId       String
+  shop         Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name         String
+  phone        String
+  role         String // PROPRIETAIRE | GERANT | VENDEUR
+  /// Accès donnés en plus à un vendeur, séparés par des virgules : stock, livraisons.
+  rights       String    @default("")
+  /// Mot de passe (propriétaire et gérants : connexion complète).
+  passwordHash String?
+  /// Code PIN à 4–6 chiffres pour se connecter sur un téléphone de la boutique.
+  pinHash      String?
+  active       Boolean   @default(true)
+  /// Incrémenté pour invalider tous les jetons de l'employé (déconnexion forcée, changement de rôle).
+  tokenVersion Int       @default(0)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  lastSeenAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  devices Device[]
+  logs    ActivityLog[]
+
+  @@unique([shopId, phone])
+}
+
+/// Téléphone ou ordinateur rattaché à une boutique.
+model Device {
+  id         String    @id // créé par l'appareil (UUID)
+  shopId     String
+  shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  employeeId String?
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  /// Code court (2–3 lettres) utilisé dans les numéros de facture pour rester uniques hors ligne.
+  code       String
+  name       String
+  platform   String?
+  revoked    Boolean   @default(false)
+  lastSyncAt DateTime?
+  /// Version de l'appli installée et dernier jour d'ouverture (administration : qui serait touché par une mise à jour obligatoire).
+  appVersion String?
+  appSeenAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([shopId, code])
+}
+
+/// Ligne synchronisée de l'appli métier (n'importe quelle table locale), rangée par révision.
+model SyncRecord {
+  shopId     String
+  shop       Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  table      String
+  id         String
+  /// Contenu JSON de la ligne.
+  data       String
+  /// Horloge de l'appareil au moment de l'écriture (dernier écrit gagne pour les fiches).
+  updatedAt  DateTime
+  deleted    Boolean  @default(false)
+  rev        Int
+  deviceId   String?
+  employeeId String?
+  receivedAt DateTime @default(now())
+
+  @@id([shopId, table, id])
+  @@index([shopId, rev])
+}
+
+/// Journal d'activité : qui a fait quoi, quand, depuis quel appareil.
+model ActivityLog {
+  id         Int       @id @default(autoincrement())
+  shopId     String
+  shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  employeeId String?
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  deviceId   String?
+  action     String
+  entity     String?
+  entityId   String?
+  summary    String?
+  details    String?
+  ip         String?
+  at         DateTime  @default(now())
+
+  @@index([shopId, at])
+  @@index([shopId, action])
+}
+
+/// Photos (produits, logo, couverture), stockées sur disque.
+model Media {
+  id        String   @id @default(uuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  path      String
+  mime      String
+  size      Int
+  createdAt DateTime @default(now())
+}
+
+/// Projection publique d'un produit pour la place de marché (tenue à jour à chaque synchro).
+model MarketProduct {
+  id                String   @id // = id du produit dans la boutique
+  shopId            String
+  shop              Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name              String
+  brand             String?
+  category          String?
+  categoryKind      String?
+  description       String?
+  price             Int
+  photoUrl          String?
+  /// Déclinaisons publiques (taille, couleur, stock, prix) en JSON.
+  variants          String
+  stock             Int
+  published         Boolean  @default(false)
+  searchText        String
+  /// Décisions de l'administration : jamais écrasées par la synchronisation de la boutique.
+  adminPrice        Int?
+  /// GalsenEAT rembourse à la boutique l'écart entre son prix et le prix fixé.
+  adminPriceCovered Boolean  @default(false)
+  /// Prix de la boutique quand GalsenEAT a promis de payer l'écart : le gonfler ensuite ne rapporte rien.
+  adminPriceRef     Int?
+  hidden            Boolean  @default(false)
+  hiddenReason      String?
+  featured          Boolean  @default(false)
+  kind              String   @default("article") // article | service (sur rendez-vous) | location (à la journée)
+  duration          Int? // minutes, pour un service
+  place             String? // atelier | domicile | deux, pour un service
+  travelFee         Int? // déplacement chez le client
+  caution           Int? // rendue au retour d'une location
+  /// Jours où le plat est servi (JSON, 0 = dimanche) ; vide = tous les jours.
+  days              String   @default("[]")
+  ratingSum         Int      @default(0)
+  ratingCount       Int      @default(0)
+  updatedAt         DateTime @updatedAt
+
+  reviews Review[]
+  posts   Post[]
+
+  @@index([shopId])
+  @@index([published, stock])
+}
+
+/// Stock courant d'une déclinaison = somme de ses mouvements (tenu à jour à chaque mouvement reçu).
+model VariantStock {
+  shopId    String
+  variantId String
+  qty       Int    @default(0)
+
+  @@id([shopId, variantId])
+}
+
+/// Client de la place de marché.
+model Customer {
+  id           String    @id @default(uuid())
+  phone        String    @unique
+  name         String
+  passwordHash String
+  address      String?
+  city         String?
+  tokenVersion Int       @default(0)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  active       Boolean   @default(true)
+  /// Version de l'appli installée et dernier jour d'ouverture (administration : qui serait touché par une mise à jour obligatoire).
+  appVersion String?
+  appSeenAt  DateTime?
+  /// Compte supprimé : nom, numéro et adresses effacés.
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  disputes Dispute[]
+  orders   MarketOrder[]
+  likes    PostLike[]
+  follows  Follow[]
+  reviews  Review[]
+  comments PostComment[]
+}
+
+/// Commande passée sur la place de marché (copie côté client de la commande de la boutique).
+model MarketOrder {
+  id            String    @id // = id de la commande dans la boutique (table « orders »)
+  number        String
+  shopId        String
+  shop          Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  status        String // recue | preparation | prete | livree | annulee
+  delivery      String // retrait | livraison
+  address       String?
+  note          String?
+  total         Int
+  items         String // JSON
+  /// Réception confirmée par le client : la commission est due même si la boutique ne marque pas « remise ».
+  receivedAt    DateTime?
+  /// Réduction totale accordée au client, dont la part payée par GalsenEAT (déduite de la commission).
+  discount      Int       @default(0)
+  platformShare Int       @default(0)
+  promo         String?
+  kind          String    @default("article") // article | rdv | location
+  startAt       DateTime?
+  endAt         DateTime?
+  returnedAt    DateTime? // location rendue
+  /// Dernier changement d'état, pour prévenir le client.
+  statusAt      DateTime?
+  /// La boutique a été relancée faute de réponse.
+  remindedAt    DateTime?
+  /// Annulée par « client », « admin » ou « delai » ; vide si c'est la boutique.
+  cancelledBy   String?
+  caution       Int       @default(0)
+  /// Déplacement ou livraison compris dans le total, sans commission.
+  travelFee     Int       @default(0)
+  /// Heure souhaitée par le client pour le retrait ou la livraison (vide = dès que possible).
+  wantedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  dispute Dispute?
+  reviews Review[]
+
+  @@index([customerId])
+  @@index([shopId])
+}
+
+/// Problème signalé par un client sur une commande (un seul par commande).
+model Dispute {
+  id         String      @id @default(uuid())
+  orderId    String      @unique
+  order      MarketOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  shopId     String
+  shop       Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  reason     String // nonrecu | nonconforme | abime | prix | comportement | autre
+  text       String
+  status     String      @default("ouvert") // ouvert | repondu (par la boutique) | clos
+  /// Ce que la boutique propose : rembourse | echange | accord | refuse.
+  solution   String?
+  reply      String?
+  repliedAt  DateTime?
+  /// Fin : regle (par le client), compte_supprime, ou décision d'GalsenEAT rembourse | echange | accord | sans_suite.
+  decision   String?
+  note       String?
+  closedAt   DateTime?
+  createdAt  DateTime    @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([customerId])
+  @@index([status, createdAt])
+}
+
+/// Commission due à la plateforme sur une commande de la place de marché remise au client.
+model Commission {
+  id        String   @id // = id de la commande : une seule commission par commande, quoi qu'il arrive
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  number    String
+  base      Int // total de la commande
+  rate      Int // pourcentage appliqué
+  amount    Int // commission moins la part des promotions payée par GalsenEAT : peut être négative
+  credit    Int      @default(0)
+  status    String   @default("due") // due | annulee
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
+}
+
+/// Paiement d'une boutique à la plateforme : déclaré par la boutique, validé par un administrateur.
+model Payment {
+  id         String    @id @default(uuid())
+  shopId     String
+  shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  kind       String // abonnement | commission | sponsor
+  months     Int       @default(0)
+  /// Pack acheté (abonnement) : 1, 2 ou 3.
+  plan       Int       @default(0)
+  /// Publication à sponsoriser et nombre de jours achetés.
+  postId     String?
+  days       Int       @default(0)
+  amount     Int
+  method     String // wave | om | especes | offert
+  reference  String?
+  status     String    @default("attente") // attente | valide | refuse
+  reason     String?
+  employeeId String?
+  decidedBy  String?
+  decidedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([status])
+}
+
+/// Administrateur de la plateforme (créé uniquement sur le serveur : dist/admin/creer-admin.js).
+model Admin {
+  id           String    @id @default(uuid())
+  phone        String    @unique
+  name         String
+  passwordHash String
+  tokenVersion Int       @default(0)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  createdAt    DateTime  @default(now())
+}
+
+/// Réglages de la plateforme (numéros où recevoir les paiements…).
+/// Mot de passe oublié : l'équipe GalsenEAT envoie un code au numéro du compte.
+model AccessRequest {
+  id        String    @id @default(uuid())
+  kind      String // boutique | client | livreur
+  accountId String
+  phone     String
+  name      String
+  status    String    @default("attente") // attente | code | fait | refusee
+  codeHash  String?
+  expiresAt DateTime?
+  tries     Int       @default(0)
+  createdAt DateTime  @default(now())
+  decidedAt DateTime?
+
+  @@index([status, createdAt])
+  @@index([kind, phone])
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+/// Livreur : un compte à lui, qui peut travailler avec plusieurs boutiques.
+model Courier {
+  id           String    @id @default(uuid())
+  phone        String    @unique
+  name         String
+  passwordHash String
+  city         String?
+  vehicle      String    @default("moto") // moto | voiture | velo | pied
+  active       Boolean   @default(true)
+  /// En service : reçoit les missions.
+  available    Boolean   @default(true)
+  /// Visible des boutiques qui cherchent un livreur.
+  searching    Boolean   @default(true)
+  /// Version de l'appli installée et dernier jour d'ouverture (administration : qui serait touché par une mise à jour obligatoire).
+  appVersion String?
+  appSeenAt  DateTime?
+  /// Dernière position connue, seulement pendant une mission.
+  lat          Float?
+  lng          Float?
+  accuracy     Float?
+  positionAt   DateTime?
+  tokenVersion Int       @default(0)
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  createdAt    DateTime  @default(now())
+
+  links      CourierLink[]
+  deliveries Delivery[]
+}
+
+/// Lien entre une boutique et un livreur : invitation, demande, accord.
+model CourierLink {
+  id        String   @id @default(uuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  courierId String?
+  courier   Courier? @relation(fields: [courierId], references: [id], onDelete: SetNull)
+  phone     String
+  name      String
+  /// Code d'invitation remis par la boutique (prouve que le numéro est bien celui du livreur invité).
+  code      String?
+  status    String // invite | demande | actif | retire
+  createdAt DateTime @default(now())
+
+  @@unique([shopId, phone])
+  @@index([courierId])
+}
+
+/// Mission de livraison d'une commande. Une nouvelle ligne à chaque tentative.
+model Delivery {
+  id            String    @id @default(uuid())
+  shopId        String
+  shop          Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  courierId     String?
+  courier       Courier?  @relation(fields: [courierId], references: [id], onDelete: SetNull)
+  orderId       String
+  marketOrderId String?
+  number        String
+  customerName  String
+  customerPhone String
+  address       String
+  note          String?
+  /// À encaisser pour la boutique, puis frais de livraison en plus.
+  toCollect     Int       @default(0)
+  fee           Int       @default(0)
+  items         String    @default("[]")
+  status        String    @default("assignee") // assignee | acceptee | enroute | livree | echouee | refusee | annulee
+  reason        String?
+  /// Code à 4 chiffres que le client donne au livreur à la remise.
+  code          String
+  codeTries     Int       @default(0)
+  codeOk        Boolean   @default(false)
+  /// Jeton du lien de suivi public.
+  token         String    @unique
+  acceptedAt    DateTime?
+  startedAt     DateTime?
+  endedAt       DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([courierId, status])
+  @@index([orderId])
+  @@index([marketOrderId])
+}
+
+/// Promotion décidée par l'administration.
+model Promotion {
+  id        String   @id @default(uuid())
+  name      String
+  kind      String // market (automatique) | code (saisi par le client) | abonnement
+  code      String?  @unique
+  /// Réduction en % ; pour l'abonnement, un prix mensuel fixe peut la remplacer.
+  percent   Int      @default(0)
+  price     Int?
+  scope     String   @default("tout") // tout | categorie | boutique | articles
+  /// Type de catégorie, id de boutique ou ids d'articles séparés par des virgules.
+  target    String   @default("")
+  /// Qui supporte la réduction : galseneat | boutique.
+  paidBy    String   @default("galseneat")
+  minTotal  Int      @default(0)
+  maxUses   Int?
+  uses      Int      @default(0)
+  /// Affichée en bannière sur la place de marché.
+  banner    Boolean  @default(true)
+  startsAt  DateTime
+  endsAt    DateTime
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([active, endsAt])
+}
+
+/// Ce que fait l'administration : qui, quoi, quand.
+model AdminLog {
+  id        Int      @id @default(autoincrement())
+  adminId   String?
+  adminName String
+  action    String
+  summary   String
+  at        DateTime @default(now())
+
+  @@index([at])
+}
+
+// ───────── Réseau social de la place de marché
+
+/// Publication du fil. `auto` : créée toute seule quand un article avec photo entre en vitrine (son id est alors celui de l'article).
+model Post {
+  id        String         @id @default(uuid())
+  shopId    String
+  shop      Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  productId String?
+  product   MarketProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  text      String?
+  /// Adresses des photos, JSON ; vide pour une publication automatique (photo de l'article).
+  photos    String         @default("[]")
+  auto      Boolean        @default(false)
+  /// Retirée par la boutique.
+  hidden    Boolean        @default(false)
+  /// Retirée par l'administration : la boutique ne peut pas la remettre.
+  moderated Boolean        @default(false)
+  createdAt DateTime       @default(now())
+
+  likes    PostLike[]
+  comments PostComment[]
+  sponsors Sponsorship[]
+
+  @@index([createdAt])
+  @@index([shopId, createdAt])
+}
+
+model PostLike {
+  postId     String
+  post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@id([postId, customerId])
+  @@index([customerId, createdAt])
+}
+
+/// Commentaire d'un client, ou réponse de la boutique (customerId vide).
+model PostComment {
+  id         String    @id @default(uuid())
+  postId     String
+  post       Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  employeeId String?
+  /// Commentaire auquel la boutique répond.
+  parentId   String?
+  text       String
+  hidden     Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  @@index([postId, createdAt])
+  @@index([customerId])
+  @@index([parentId])
+}
+
+model Follow {
+  shopId     String
+  shop       Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@id([shopId, customerId])
+  @@index([customerId])
+}
+
+/// Place achetée en haut du fil. Créée quand l'administration valide le paiement (même id).
+model Sponsorship {
+  id       String   @id
+  shopId   String
+  shop     Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  postId   String
+  post     Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  startsAt DateTime
+  endsAt   DateTime
+  views    Int      @default(0)
+  clicks   Int      @default(0)
+
+  @@index([endsAt])
+  @@index([shopId])
+}
+
+/// Signalement d'un contenu par un client ; traité par l'administration.
+model Report {
+  id         String    @id @default(uuid())
+  customerId String
+  kind       String // publication | commentaire
+  targetId   String
+  reason     String
+  handledAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([customerId, kind, targetId])
+  @@index([handledAt])
+}
+
+/// Agenda d'une boutique : rendez-vous et locations, pris sur Market ou au comptoir. Reconstruit depuis les commandes.
+model Booking {
+  id        String   @id @default(uuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  orderId   String
+  kind      String // rdv | location
+  variantId String?
+  qty       Int      @default(1)
+  startsAt  DateTime
+  endsAt    DateTime
+  /// Location remise au client et pas encore rendue.
+  out       Boolean  @default(false)
+
+  @@index([shopId, kind, endsAt])
+  @@index([orderId])
+}
+
+/// Avis d'un client sur un article, un service ou une location qu'il a vraiment reçu.
+model Review {
+  id         String        @id @default(uuid())
+  shopId     String
+  shop       Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId    String
+  order      MarketOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId  String
+  product    MarketProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  stars      Int
+  text       String?
+  reply      String?
+  hidden     Boolean       @default(false)
+  createdAt  DateTime      @default(now())
+
+  @@unique([orderId, productId])
+  @@index([productId])
+  @@index([shopId, createdAt])
+}
+
+/// Passage d'un site GalsenEAT à un autre sans retaper le mot de passe : empreinte d'un code à usage unique.
+model Passage {
+  id        String   @id
+  kind      String // staff | client
+  accountId String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@index([kind, accountId])
+}

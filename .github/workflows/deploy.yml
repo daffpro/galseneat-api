@@ -1,0 +1,137 @@
+# GalsenEAT — à configurer avant le premier push (Settings → Secrets and variables → Actions) :
+#   variables N0C_HOST, N0C_PORT, N0C_USER (hébergement propre à GalsenEAT, jamais celui d'ArtisanS) ;
+#   secrets N0C_SSH_KEY et N0C_KNOWN_HOSTS (ligne known_hosts du serveur). Sans eux, rien ne part.
+# Déploiement automatique de l'API (api.galseneat-sn.com) sur PlanetHoster N0C à chaque push sur main.
+# Secret requis dans GitHub (Settings → Secrets and variables → Actions) :
+#   N0C_SSH_KEY = clé privée « galseneat-github-actions ».
+name: Déploiement production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sans_tests:
+        description: Déployer sans attendre les tests (urgence)
+        type: boolean
+        default: false
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  N0C_HOST: ${{ vars.N0C_HOST }}
+  N0C_PORT: ${{ vars.N0C_PORT }}
+  N0C_USER: ${{ vars.N0C_USER }}
+
+jobs:
+  # Le parcours complet sur une base neuve : s'il échoue, rien ne part en production.
+  tests:
+    if: ${{ !inputs.sans_tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: file:./essai.db
+      MEDIA_DIR: ./essai-medias
+      JWT_SECRET: essai-github-actions-sans-valeur-en-production
+      PUBLIC_URL: http://127.0.0.1:3270
+      PORT: '3270'
+      VEILLE_MS: '0'
+      # Les essais créent beaucoup de comptes depuis une seule adresse ; robots.mjs remet les vraies limites.
+      INSCRIPTIONS_PAR_HEURE: '500'
+      ECHECS_CONNEXION: '500'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma db push && npm run build
+      - name: Parcours complet
+        run: |
+          node dist/main > api.log 2>&1 &
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:3270/api/sante
+          node test/parcours.mjs || { tail -50 api.log; exit 1; }
+          # Essais d'attaque ; une minute d'attente, le temps que les limites de connexion retombent.
+          sleep 65
+          node test/securite.mjs || { tail -50 api.log; exit 1; }
+      - name: Barrières contre les robots
+        run: node test/robots.mjs
+      - name: Verrou Cloudflare de l'administration
+        run: node test/cloudflare.mjs
+
+  deploy:
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:prod
+      - run: echo "$GITHUB_SHA" > dist/VERSION
+      - name: Clé SSH
+        env:
+          N0C_SSH_KEY: ${{ secrets.N0C_SSH_KEY }}
+          N0C_KNOWN_HOSTS: ${{ secrets.N0C_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$N0C_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s
+' "$N0C_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+      - name: Envoi dans galseneat-app
+        # .env, node_modules et tmp/ du serveur, ainsi que ~/galseneat-medias, ne sont jamais touchés.
+        run: |
+          SSH="ssh -i $HOME/.ssh/deploy -p $N0C_PORT"
+          # La version en service est gardée à côté, pour y revenir si la nouvelle ne démarre pas.
+          $SSH "$N0C_USER@$N0C_HOST" 'cd ~/galseneat-app && if [ -f dist/main.js ]; then mkdir -p dist.avant && rsync -a --delete dist/ dist.avant/; fi'
+          rsync -az --delete -e "$SSH" dist/ "$N0C_USER@$N0C_HOST:galseneat-app/dist/"
+          rsync -az --delete -e "$SSH" prisma/postgres/ "$N0C_USER@$N0C_HOST:galseneat-app/prisma/postgres/"
+          rsync -az -e "$SSH" deploy/n0c/ "$N0C_USER@$N0C_HOST:galseneat-app/deploy/n0c/"
+          rsync -az -e "$SSH" package.json package-lock.json server.js "$N0C_USER@$N0C_HOST:galseneat-app/"
+      - name: Dépendances, tables et redémarrage
+        run: |
+          ssh -i ~/.ssh/deploy -p "$N0C_PORT" "$N0C_USER@$N0C_HOST" 'bash -se' <<'REMOTE'
+          set -eo pipefail
+          cd ~/galseneat-app
+          source ~/nodevenv/galseneat-app/22/bin/activate
+          SCHEMA=prisma/postgres/schema.prisma
+          # --ignore-scripts : les postinstall tournent dans nodevenv, où le schéma Prisma est introuvable
+          sum=$(cat package-lock.json $SCHEMA | sha256sum | cut -d" " -f1)
+          if [ "$sum" != "$(cat .package.sha 2>/dev/null)" ]; then
+            npm install --omit=dev --ignore-scripts --no-audit --no-fund </dev/null
+            npx prisma generate --schema $SCHEMA </dev/null
+            # Sauvegarde avant toute évolution des tables ; une modification destructive est refusée par Prisma.
+            bash deploy/n0c/sauvegarder.sh </dev/null
+            npx prisma db push --schema $SCHEMA --skip-generate </dev/null
+            echo "$sum" > .package.sha
+          fi
+          mkdir -p tmp && touch tmp/restart.txt
+          REMOTE
+      - name: Vérification
+        id: verif
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS https://api.galseneat-sn.com/api/sante | grep -q "\"version\":\"$GITHUB_SHA\""; then echo "Nouvelle version en ligne"; exit 0; fi
+            sleep 10
+          done
+          echo "La nouvelle version ne répond pas" >&2; exit 1
+      - name: Retour à la version précédente
+        # Les tables n'ont fait que s'enrichir (Prisma refuse une modification destructive) : l'ancien code tourne avec elles.
+        if: ${{ failure() && steps.verif.conclusion == 'failure' }}
+        run: |
+          ssh -i ~/.ssh/deploy -p "$N0C_PORT" "$N0C_USER@$N0C_HOST" 'cd ~/galseneat-app && test -f dist.avant/main.js && rsync -a --delete dist.avant/ dist/ && touch tmp/restart.txt'
+          for i in 1 2 3 4 5 6 7 8 9; do
+            sleep 10
+            if curl -fsS https://api.galseneat-sn.com/api/sante | grep -q '"ok":true'; then echo "::warning::Déploiement annulé : la version précédente est de nouveau en ligne."; exit 0; fi
+          done
+          echo "::error::L'API ne répond plus, même avec la version précédente."; exit 1

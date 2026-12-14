@@ -1,0 +1,11 @@
+node_modules
+dist
+medias
+.env
+*.db
+*.db-journal
+prisma/postgres
+test
+deploy
+scripts/photos-demo
+.git

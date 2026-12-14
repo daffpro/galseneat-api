@@ -1,0 +1,89 @@
+# GalsenEAT — à configurer avant le premier push (Settings → Secrets and variables → Actions) :
+#   variables N0C_HOST, N0C_PORT, N0C_USER (hébergement propre à GalsenEAT, jamais celui d'ArtisanS) ;
+#   secrets N0C_SSH_KEY et N0C_KNOWN_HOSTS (ligne known_hosts du serveur). Sans eux, rien ne part.
+# Copie de la sauvegarde du serveur N0C hors de chez PlanetHoster, chiffrée, avec un essai de restauration à chaque fois.
+# Secrets requis dans GitHub (Settings → Secrets and variables → Actions) :
+#   N0C_SSH_KEY     = clé privée « galseneat-github-actions » (déjà là pour le déploiement).
+#   SAUVEGARDE_CLE  = phrase secrète de votre choix. Sans elle, les copies sont illisibles : gardez-la aussi hors de GitHub.
+# Base : chaque nuit. Photos : le dimanche, ou à la main. Copies gardées 13 jours (la politique de confidentialité promet 14 au plus).
+name: Sauvegarde hors serveur
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  N0C_HOST: ${{ vars.N0C_HOST }}
+  N0C_PORT: ${{ vars.N0C_PORT }}
+  N0C_USER: ${{ vars.N0C_USER }}
+  MAX_PHOTOS_MO: '150'
+
+jobs:
+  copie:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Clés
+        env:
+          N0C_SSH_KEY: ${{ secrets.N0C_SSH_KEY }}
+          N0C_KNOWN_HOSTS: ${{ secrets.N0C_KNOWN_HOSTS }}
+          SAUVEGARDE_CLE: ${{ secrets.SAUVEGARDE_CLE }}
+        run: |
+          if [ "${#SAUVEGARDE_CLE}" -lt 16 ]; then
+            echo "::error::Ajoutez le secret SAUVEGARDE_CLE (16 caractères au moins) dans Settings → Secrets and variables → Actions."; exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$N0C_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s
+' "$N0C_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+      - name: Récupération
+        run: |
+          mkdir -p brut coffre
+          distant() { ssh -i ~/.ssh/deploy -p "$N0C_PORT" "$N0C_USER@$N0C_HOST" "$@"; }
+          prendre() { scp -q -i ~/.ssh/deploy -P "$N0C_PORT" "$N0C_USER@$N0C_HOST:galseneat-sauvegardes/$1" brut/; }
+          BASE=$(distant 'cd ~/galseneat-sauvegardes && find . -name "base_*.sql.gz" -mmin -1560 -printf "%f\n" | sort | tail -1')
+          if [ -z "$BASE" ]; then echo "::error::Aucune sauvegarde de moins de 26 h sur le serveur : la tâche de nuit ne tourne plus."; exit 1; fi
+          prendre "$BASE"; echo "$BASE"
+          if [ "$(date +%u)" = 7 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            PHOTOS=$(distant 'cd ~/galseneat-sauvegardes && find . -name "medias_*.tar.gz" -printf "%f %s\n" | sort | tail -1')
+            if [ $(( ${PHOTOS##* } / 1048576 )) -gt "$MAX_PHOTOS_MO" ]; then
+              echo "::error::Les photos dépassent $MAX_PHOTOS_MO Mo : il faut un autre emplacement pour leur copie. La base, elle, est copiée."; touch photos-trop-lourdes
+            else
+              prendre "${PHOTOS%% *}"; echo "${PHOTOS%% *}"; tar tzf "brut/${PHOTOS%% *}" > /dev/null
+            fi
+          fi
+      - name: Chiffrement
+        env:
+          SAUVEGARDE_CLE: ${{ secrets.SAUVEGARDE_CLE }}
+        run: |
+          for f in brut/*; do
+            gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --cipher-algo AES256 --symmetric --output "coffre/$(basename "$f").gpg" "$f" 3<<<"$SAUVEGARDE_CLE"
+          done
+          rm -r brut
+      - name: Essai de restauration
+        # On repart du fichier chiffré, comme le jour où il faudra vraiment s'en servir.
+        env:
+          SAUVEGARDE_CLE: ${{ secrets.SAUVEGARDE_CLE }}
+        run: |
+          docker run -d --name essai -e POSTGRES_PASSWORD=essai postgres:18 > /dev/null
+          for i in $(seq 30); do docker exec essai psql -h 127.0.0.1 -U postgres -c 'select 1' > /dev/null 2>&1 && break; sleep 2; done
+          gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt coffre/base_*.gpg 3<<<"$SAUVEGARDE_CLE" | gunzip > base.sql
+          sql() { docker exec -i essai psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
+          if grep -q '^CREATE SCHEMA public;' base.sql; then sql -c 'DROP SCHEMA public CASCADE'; fi
+          sql < base.sql > /dev/null
+          rm base.sql
+          for t in Shop Employee SyncRecord Customer MarketOrder Commission Payment; do echo "$t : $(sql -c "select count(*) from public.\"$t\"")"; done
+          docker rm -f essai > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-${{ github.run_number }}
+          path: coffre/
+          retention-days: 13
+          compression-level: 0
+          if-no-files-found: error
+      - name: Photos copiées
+        run: '[ ! -f photos-trop-lourdes ]'

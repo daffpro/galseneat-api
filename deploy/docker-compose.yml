@@ -1,0 +1,63 @@
+# GalsenEAT sur un VPS : PostgreSQL + API + Caddy (HTTPS automatique Let's Encrypt).
+# Mise en route : voir deploy/README.md
+name: galseneat
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: galseneat
+      POSTGRES_USER: galseneat
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD manquant dans deploy/.env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U galseneat -d galseneat"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Jamais exposée sur Internet : seule l'API la joint, par le réseau interne.
+
+  api:
+    build: ..
+    image: galseneat-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://galseneat:${DB_PASSWORD}@db:5432/galseneat
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant dans deploy/.env}
+      CORS_ORIGIN: https://${PRO_DOMAIN},https://${MARKET_DOMAIN}${CORS_EXTRA:+,${CORS_EXTRA}}
+      PUBLIC_URL: https://${API_DOMAIN}
+      MEDIA_DIR: /data/medias
+      TRUST_PROXY: 1
+    volumes:
+      - medias:/data/medias
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      PRO_DOMAIN: ${PRO_DOMAIN}
+      MARKET_DOMAIN: ${MARKET_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/pro:/srv/pro:ro
+      - ./web/market:/srv/market:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db:
+  medias:
+  caddy_data:
+  caddy_config:

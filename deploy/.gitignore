@@ -1,0 +1,7 @@
+.env
+web/pro/*
+web/market/*
+!web/pro/.gitkeep
+!web/market/.gitkeep
+sauvegardes/
+apk/

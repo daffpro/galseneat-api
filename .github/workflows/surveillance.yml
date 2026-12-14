@@ -1,0 +1,39 @@
+# GalsenEAT — à configurer avant le premier push (Settings → Secrets and variables → Actions) :
+#   variables N0C_HOST, N0C_PORT, N0C_USER (hébergement propre à GalsenEAT, jamais celui d'ArtisanS) ;
+#   secrets N0C_SSH_KEY et N0C_KNOWN_HOSTS (ligne known_hosts du serveur). Sans eux, rien ne part.
+# Toutes les heures : l'API et les trois sites répondent-ils ? En cas d'échec, GitHub envoie un e-mail au propriétaire du dépôt.
+name: Surveillance
+
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  en-ligne:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: API et sites
+        run: |
+          panne=0
+          verifier() { # nom, adresse, texte attendu
+            for i in 1 2 3 4; do
+              if curl -fsSL -m 20 "$2" 2>/dev/null | grep -qF "$3"; then echo "$1 : en ligne"; return; fi
+              sleep 20
+            done
+            echo "::error::$1 ne répond pas ($2)"; panne=1
+          }
+          verifier API https://api.galseneat-sn.com/api/sante '"ok":true'
+          verifier Site https://galseneat-sn.com/ '<app-root'
+          verifier Pro https://pro.galseneat-sn.com/ '<app-root'
+          verifier Market https://market.galseneat-sn.com/ '<app-root'
+          # Certificats : prévenir deux semaines avant l'expiration.
+          for h in api.galseneat-sn.com galseneat-sn.com pro.galseneat-sn.com market.galseneat-sn.com; do
+            if ! echo | openssl s_client -connect "$h:443" -servername "$h" 2>/dev/null | openssl x509 -noout -checkend 1209600 > /dev/null; then
+              echo "::error::Le certificat de $h expire dans moins de 14 jours (ou est illisible)"; panne=1
+            fi
+          done
+          exit $panne

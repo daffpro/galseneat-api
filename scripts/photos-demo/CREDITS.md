@@ -1,0 +1,23 @@
+# Photos (Wikimedia Commons)
+
+- thieboudienne.webp — « Ceebu Jen, Senegalese dish.jpg », Alweaver2, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Ceebu_Jen,_Senegalese_dish.jpg
+- yassa-poulet.webp — « Plat de yassa.jpg », Cheikh cherif, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Plat_de_yassa.jpg
+- yassa-mouton.webp — « Chez loutcha 3 yassa mouton.JPG », Ángeles Jurado, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Chez_loutcha_3_yassa_mouton.JPG
+- caldou.webp — « Caldou, a Senegalese culinary specialty.jpg », Marshiayers, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Caldou,_a_Senegalese_culinary_specialty.jpg
+- riz-poisson-braise.webp — « Yassa from Dakar.jpg », Bbfa2, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Yassa_from_Dakar.jpg
+- bissap-cuve.webp — « Jus de bissap.jpg », Lucia236, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Jus_de_bissap.jpg
+- jus-bissap-bouye.webp — « Bissap jus 00.jpg », Seydou221, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Bissap_jus_00.jpg
+- bissap-gingembre.webp — « Bissap & Ginger Juice (7558541174).jpg », Jen Arrr, CC BY-SA 2.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Bissap_%26_Ginger_Juice_(7558541174).jpg
+- jus-bouye.webp — « Baobab juice - color.jpg », Piki-photow, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Baobab_juice_-_color.jpg
+- maad-panier.webp — « Panier de saba senegalensis.jpg », Blessingedi76, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Panier_de_saba_senegalensis.jpg
+- maad.webp — « MadFruitSenegal.jpg », Jonas Roux, CC BY 2.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:MadFruitSenegal.jpg
+- ditakh.webp — « Ditakh.JPG », P.Lechien, CC0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Ditakh.JPG
+- fataya.webp — « Fataya.jpg », Cheikh cherif, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Fataya.jpg
+- fataya-beignets.webp — « Fataya et bégné fait Maison.jpg », Kalsoum17, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Fataya_et_b%C3%A9gn%C3%A9_fait_Maison.jpg
+- braise-poisson.webp — « Braise de différents produits de mer.jpg », Ghay O, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Braise_de_diff%C3%A9rents_produits_de_mer.jpg
+- poisson-braise-frites.webp — « Cette de poisson braisé plus frites.jpg », Kalsoum17, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Cette_de_poisson_brais%C3%A9_plus_frites.jpg
+- cakes.webp — « Cakes anniversaire d'un enfant au Sénégal.jpg », Yvonneberthe, CC0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Cakes_anniversaire_d%27un_enfant_au_S%C3%A9n%C3%A9gal.jpg
+- buffet.webp — « Buffet de famille au Sénégal.jpg », Yvonneberthe, CC0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Buffet_de_famille_au_S%C3%A9n%C3%A9gal.jpg
+- sorbet-bissap.webp — « Sorbet bissap 01.jpg », Sahm.diop, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Sorbet_bissap_01.jpg
+- bissap-seche.webp — « Le bissap rouge.jpg », Kadjia18, CC BY-SA 4.0, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Le_bissap_rouge.jpg
+- thieboudienne-maison.webp — « Thieboudienne.JPG », KVDP, Public domain, Wikimedia Commons : https://commons.wikimedia.org/wiki/File:Thieboudienne.JPG
