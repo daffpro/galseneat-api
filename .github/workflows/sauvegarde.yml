@@ -9,8 +9,7 @@
 name: Sauvegarde hors serveur
 
 on:
-  schedule:
-    - cron: '17 5 * * *'
+  # Lancement à la main seulement : GalsenEAT n'est pas sur N0C (le site est sur Vercel).
   workflow_dispatch:
 
 permissions:
@@ -38,8 +37,7 @@ jobs:
           fi
           install -m 700 -d ~/.ssh
           printf '%s\n' "$N0C_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          printf '%s
-' "$N0C_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          printf '%s\n' "$N0C_KNOWN_HOSTS" >> ~/.ssh/known_hosts
       - name: Récupération
         run: |
           mkdir -p brut coffre

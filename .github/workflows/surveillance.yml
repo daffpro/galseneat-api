@@ -5,8 +5,7 @@
 name: Surveillance
 
 on:
-  schedule:
-    - cron: '41 * * * *'
+  # Lancement à la main seulement : GalsenEAT n'est pas sur N0C (le site est sur Vercel).
   workflow_dispatch:
 
 permissions: {}
